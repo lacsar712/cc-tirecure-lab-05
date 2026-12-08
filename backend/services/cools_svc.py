@@ -2,9 +2,11 @@
 """轮胎硫化台 · 出模冷却（F0累计/装罐/铅封/窑火硬度/试块破型/游丝等时/层压抽真空/鞣制灰碱 禁同骨）。"""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from db import audit, connect, now_iso
+from services import cure_gate
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -33,20 +35,42 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     if data.get("status") in (None, ""):
         raise ValueError("status不能为空")
     data["exit_c"] = float(data["exit_c"])
-    data["created_at"] = now_iso()
-    data["updated_at"] = now_iso()
+    now = now_iso()
+    data["created_at"] = now
+    data["updated_at"] = now
     data["actor"] = actor or data.get("actor") or "system"
-    cols = ['cool_no', 'batch_no', 'exit_c', 'status', 'note', 'actor', 'created_at', 'updated_at']
-    values = [data.get(c) for c in cols]
-    ph = ", ".join("?" for _ in cols)
-    with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO demold_cool (" + ", ".join(cols) + ") VALUES (" + ph + ")",
-            values,
-        )
+    # 同一连接、同一写事务内完成：判门槛 → 占批 → 写主行与硫变挂靠边。
+    # 未过即整体回滚，正式台账零行；唯一索引兜底同批双出模并发。
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        verdict = cure_gate.assert_coolable(conn, str(data["batch_no"]))
+        data["rheo_no"] = verdict["rheo_no"]
+        data["gate_state"] = verdict["gate_state"]
+        cols = ['cool_no', 'batch_no', 'exit_c', 'status', 'note', 'actor',
+                'rheo_no', 'gate_state', 'created_at', 'updated_at']
+        values = [data.get(c) for c in cols]
+        ph = ", ".join("?" for _ in cols)
+        try:
+            cur = conn.execute(
+                "INSERT INTO demold_cool (" + ", ".join(cols) + ") VALUES (" + ph + ")",
+                values,
+            )
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            conn.close()
+            raise ValueError(
+                f"出模冷却拒写：批号 {data['batch_no']} 同批已有正式冷却主行，禁止双出模"
+            )
         conn.commit()
         item_id = int(cur.lastrowid)
-    audit("demold_cool", item_id, "create", "出模冷却写入", actor)
+    except Exception:
+        conn.rollback()
+        conn.close()
+        raise
+    conn.close()
+    audit("demold_cool", item_id, "create",
+          f"出模冷却写入|batch={data['batch_no']}|gate={data['gate_state']}|rheo={data['rheo_no']}", actor)
     item = get_item(item_id)
     if not item:
         raise ValueError("写入后读取失败")

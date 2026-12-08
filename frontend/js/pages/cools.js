@@ -7,6 +7,7 @@
     TC.renderTable(document.getElementById("data-table"), rows.items || [], ["id", "status", "note"]);
     const sum = await TC.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
+    await TC.renderTc90Gate(document.getElementById("tc90-gate-box"));
   }
   function bind() {
     TC.wireChrome();

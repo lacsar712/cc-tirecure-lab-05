@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from db import audit, connect, now_iso
+from services import cure_gate
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -39,13 +40,22 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     cols = ['bal_no', 'batch_no', 'gram_mm', 'status', 'note', 'actor', 'created_at', 'updated_at']
     values = [data.get(c) for c in cols]
     ph = ", ".join("?" for _ in cols)
-    with connect() as conn:
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        # 门闩：冷却与均匀齐套前不准预挂动平衡。
+        cure_gate.assert_balance_allowed(conn, str(data["batch_no"]))
         cur = conn.execute(
             "INSERT INTO balance_recheck (" + ", ".join(cols) + ") VALUES (" + ph + ")",
             values,
         )
         conn.commit()
         item_id = int(cur.lastrowid)
+    except Exception:
+        conn.rollback()
+        conn.close()
+        raise
+    conn.close()
     audit("balance_recheck", item_id, "create", "动平衡复检写入", actor)
     item = get_item(item_id)
     if not item:

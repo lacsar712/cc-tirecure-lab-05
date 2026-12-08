@@ -7,6 +7,15 @@
     TC.renderTable(document.getElementById("data-table"), rows.items || [], ["id", "status", "note"]);
     const sum = await TC.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
+    await TC.renderTc90Gate(document.getElementById("tc90-gate-box"));
+  }
+  function bindDependency() {
+    const btn = document.getElementById("btn-dep");
+    if (!btn) return;
+    btn.onclick = () => {
+      const b = document.getElementById("dep-batch").value.trim();
+      TC.renderDependency(document.getElementById("dep-box"), b);
+    };
   }
   function bind() {
     TC.wireChrome();
@@ -34,6 +43,7 @@
   }
   function start() {
     bind();
+    bindDependency();
     setTimeout(async () => {
       try { await TC.boot(title); await refresh(); }
       catch (e) { TC.flash(e, true); }

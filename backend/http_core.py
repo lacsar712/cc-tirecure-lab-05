@@ -128,6 +128,15 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
         except PermissionError:
             return json_bytes({"error": "未登录"}, 401) + (None, None, None)
         return json_bytes(gate.board()) + (None, None, None)
+    if method == "GET" and path == "/api/gate/dependency":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        batch_no = req.query.get("batch_no") or ""
+        if not batch_no:
+            return json_bytes({"error": "batch_no不能为空"}, 400) + (None, None, None)
+        return json_bytes(gate.dependency_for_batch(batch_no)) + (None, None, None)
 
     from services import API_MAP
     for slug, modname in API_MAP.items():

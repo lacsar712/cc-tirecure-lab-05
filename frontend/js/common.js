@@ -92,6 +92,56 @@ window.TC = {
     bar.classList.remove("hidden");
     bar.classList.toggle("err", !!err);
     bar.textContent = String(msg && msg.message ? msg.message : msg);
+  },
+  // Tc90 门闩同源面板：五页（硫变→冷却→均匀→动平衡→硫化签）共用一份渲染，
+  // 未过批只渲染 warn 红徽，绝不产出“可冷/可测”假绿。
+  async renderTc90Gate(el) {
+    if (!el) return;
+    let snap;
+    try { snap = await this.get("/api/gate/snapshot"); }
+    catch (e) { el.textContent = e.message || String(e); return; }
+    const gate = snap.gate || { tc90_gates: [], threshold_s: null };
+    const gates = gate.tc90_gates || [];
+    const head = `<p class="muted">Tc90 门槛：${gate.threshold_s ?? "?"}s · 最新读点判定（同源）</p>`;
+    if (!gates.length) {
+      el.innerHTML = head + '<p class="muted">尚无硫变读点，冷却徽不亮</p>';
+      return;
+    }
+    el.innerHTML = head + "<table><thead><tr>" +
+      "<th>批号</th><th>Tc90(s)</th><th>门槛态</th><th>冷却徽</th><th>判定</th>" +
+      "</tr></thead><tbody>" +
+      gates.map(g => {
+        const passed = !!g.passed;
+        const stateChip = passed
+          ? '<span class="chip ok">过关</span>'
+          : '<span class="chip warn">未过</span>';
+        const coolChip = passed
+          ? '<span class="chip ok">可冷</span>'
+          : '<span class="chip warn">冷却徽不亮</span>';
+        return "<tr>" +
+          `<td>${g.batch_no ?? ""}</td>` +
+          `<td>${g.tc90_s ?? ""}</td>` +
+          `<td>${stateChip}</td>` +
+          `<td>${coolChip}</td>` +
+          `<td class="muted">${g.reason ?? ""}</td>` +
+          "</tr>";
+      }).join("") + "</tbody></table>";
+  },
+  // 某批的均匀依赖区齐套对账（冷却集合/均匀/动平衡三态），同样只认真门闩。
+  async renderDependency(el, batchNo) {
+    if (!el || !batchNo) return;
+    try {
+      const dep = await this.get("/api/gate/dependency?batch_no=" + encodeURIComponent(batchNo));
+      const row = (label, ok, okText, noText) =>
+        `<div class="chip ${ok ? "ok" : "warn"}">${label}: ${ok ? okText : noText}</div>`;
+      el.innerHTML =
+        row("可冷", dep.coolable, "是", "否·门槛未过") +
+        row("均匀性测", dep.uniformity_allowed, "可测", "阻断·冷却集合空") +
+        row("动平衡", dep.balance_allowed, "可挂", "阻断·未齐套") +
+        (dep.blockers && dep.blockers.length
+          ? "<br/><span class=\"muted\">" + dep.blockers.join("；") + "</span>"
+          : '');
+    } catch (e) { el.textContent = e.message || String(e); }
   }
 };
 TC.wireChrome();

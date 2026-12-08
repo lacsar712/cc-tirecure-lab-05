@@ -61,9 +61,12 @@ CREATE TABLE IF NOT EXISTS demold_cool(
   status TEXT NOT NULL,
   note TEXT,
   actor TEXT,
+  rheo_no TEXT,
+  gate_state TEXT,
   created_at TEXT,
   updated_at TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS ux_demold_cool_batch ON demold_cool(batch_no);
 CREATE TABLE IF NOT EXISTS uniformity_check(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   uni_no TEXT NOT NULL,
@@ -116,14 +119,34 @@ def now_iso() -> str:
 
 def connect() -> sqlite3.Connection:
     DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=5.0)
     conn.row_factory = sqlite3.Row
+    # WAL：多连接并发门闩下读写互斥更短；NORMAL 避免每次 commit 全量 fsync。
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """旧库补列/补索引；新库 SCHEMA 已含，全部幂等。"""
+    cool_cols = _column_names(conn, "demold_cool")
+    if "rheo_no" not in cool_cols:
+        conn.execute("ALTER TABLE demold_cool ADD COLUMN rheo_no TEXT")
+    if "gate_state" not in cool_cols:
+        conn.execute("ALTER TABLE demold_cool ADD COLUMN gate_state TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_demold_cool_batch ON demold_cool(batch_no)")
 
 
 def ensure_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
 
 
